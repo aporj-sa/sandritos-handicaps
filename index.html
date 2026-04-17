@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=0">
+    <title>Sandrito's Handicaps</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        :root { --p: #1b5e20; --bg: #f0f2f5; --accent: #2c3e50; }
+        body { font-family: -apple-system, sans-serif; background: var(--bg); margin: 0; padding: 8px; -webkit-text-size-adjust: 100%; }
+        .card { background: white; padding: 12px; border-radius: 12px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); max-width: 440px; margin: auto; }
+        h2 { color: var(--p); text-align: center; margin: 5px 0 10px 0; font-size: 1.3em; }
+        
+        /* Sección de selección superior */
+        .setup-section { background: #e8f5e9; padding: 12px; border-radius: 10px; margin-bottom: 12px; border: 1px solid #c8e6c9; }
+        .setup-group { margin-bottom: 10px; }
+        .setup-group:last-child { margin-bottom: 0; }
+        
+        /* Fila Provincia + Par */
+        .prov-par-row { display: grid; grid-template-columns: 1fr 65px; gap: 8px; margin-bottom: 10px; }
+        
+        label { display: block; font-size: 0.85em; font-weight: bold; color: var(--p); margin-bottom: 4px; }
+        select, input { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 8px; font-size: 16px; box-sizing: border-box; background: white; }
+        
+        .input-par { background: #f1f8e9; border: 1px solid #a5d6a7; font-weight: bold; text-align: center; color: var(--p); }
+
+        /* Tarjetas de Jugadores */
+        .player-card { border: 1px solid #eee; padding: 10px; border-radius: 8px; margin-bottom: 8px; background: #fff; border-left: 4px solid var(--p); }
+        .player-header { margin-bottom: 8px; font-weight: bold; color: var(--p); display: block; font-size: 0.8em; text-transform: uppercase; }
+        
+        .grid-row { display: grid; grid-template-columns: 1fr 1.2fr 55px 55px; gap: 8px; align-items: end; }
+        .grid-item { display: flex; flex-direction: column; }
+        .grid-item label { font-size: 0.65em; margin-bottom: 4px; color: #666; font-weight: bold; text-align: center; }
+        
+        .sel-ama { background-color: #fff176 !important; color: #000 !important; }
+        .sel-roj { background-color: #e53935 !important; color: #fff !important; }
+        
+        .res-val { height: 40px; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 1.1em; color: white; }
+        .inf { background: var(--p); }
+        .comp { background: var(--accent); }
+        
+        .btn { width: 100%; background: #c62828; color: white; border: none; padding: 15px; border-radius: 8px; font-weight: bold; cursor: pointer; margin-top: 10px; font-size: 16px; }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h2>⛳ Sandrito's Handicaps</h2>
+    
+    <div class="setup-section">
+        <div class="prov-par-row">
+            <div>
+                <label>1. Provincia:</label>
+                <select id="sel-prov" onchange="filterCampos()">
+                    <option value="">Cargando...</option>
+                </select>
+            </div>
+            <div>
+                <label>Par:</label>
+                <input type="text" id="val-par" class="input-par" readonly placeholder="--">
+            </div>
+        </div>
+
+        <div class="setup-group">
+            <label>2. Campo:</label>
+            <select id="sel-campo" onchange="actualizarParYCalc()">
+                <option value="">Selecciona provincia...</option>
+            </select>
+        </div>
+    </div>
+
+    <div id="play"></div>
+    <button class="btn" onclick="clearAll()">NUEVA PARTIDA / LIMPIAR</button>
+</div>
+
+<script>
+    let db = [];
+    const FILE = 'Campos de Golf-Datos de Recorrido.xlsx';
+
+    function renderPlayers() {
+        const cont = document.getElementById('play');
+        let html = '';
+        for(let i=1; i<=4; i++) {
+            html += `
+                <div class="player-card">
+                    <span class="player-header">JUGADOR ${i}</span>
+                    <div class="grid-row">
+                        <div class="grid-item">
+                            <label>Hcp Nac.</label>
+                            <input type="number" id="h-${i}" placeholder="0.0" step="0.1" oninput="calc()">
+                        </div>
+                        <div class="grid-item">
+                            <label>Barras</label>
+                            <select id="b-${i}" class="sel-ama" onchange="updateBarColor(${i}); calc();">
+                                <option value="ama">Amarillas</option>
+                                <option value="roj">Rojas</option>
+                            </select>
+                        </div>
+                        <div class="grid-item">
+                            <label>Inf.</label>
+                            <div class="res-val inf" id="ri-${i}">--</div>
+                        </div>
+                        <div class="grid-item">
+                            <label>95%</label>
+                            <div class="res-val comp" id="rc-${i}">--</div>
+                        </div>
+                    </div>
+                </div>`;
+        }
+        cont.innerHTML = html;
+    }
+
+    window.onload = () => {
+        renderPlayers();
+        loadExcel();
+    };
+
+    async function loadExcel() {
+        try {
+            const r = await fetch(FILE + '?v=' + Math.random());
+            const b = await r.arrayBuffer();
+            const w = XLSX.read(b, {type:'array'});
+            const json = XLSX.utils.sheet_to_json(w.Sheets[w.SheetNames]);
+
+            db = json.map(row => {
+                let cleanRow = {};
+                for (let key in row) cleanRow[key.trim()] = row[key];
+                return cleanRow;
+            });
+
+            const provincias = [...new Set(db.map(item => item.Provincia).filter(p => p))].sort();
+            const selProv = document.getElementById('sel-prov');
+            
+            if(provincias.length > 0) {
+                selProv.innerHTML = provincias.map(p => `<option value="${p}">${p}</option>`).join('');
+                filterCampos();
+            }
+        } catch(e) { console.error(e); }
+    }
+
+    function filterCampos() {
+        const prov = document.getElementById('sel-prov').value;
+        const selCampo = document.getElementById('sel-campo');
+        const filtrados = db.filter(item => item.Provincia === prov).sort((a,b) => String(a.Campo).localeCompare(b.Campo));
+        
+        selCampo.innerHTML = filtrados.map(c => `<option value="${c.Campo}">${c.Campo}</option>`).join('');
+        actualizarParYCalc();
+    }
+
+    function actualizarParYCalc() {
+        const nombreCampo = document.getElementById('sel-campo').value;
+        const c = db.find(item => item.Campo === nombreCampo);
+        document.getElementById('val-par').value = c ? (c.Par || "--") : "--";
+        calc();
+    }
+
+    function updateBarColor(id) {
+        const el = document.getElementById(`b-${id}`);
+        el.className = (el.value === 'ama') ? 'sel-ama' : 'sel-roj';
+    }
+
+    function calc() {
+        const nombreCampo = document.getElementById('sel-campo').value;
+        const c = db.find(item => item.Campo === nombreCampo);
+        if(!c) return;
+
+        for(let p=1; p<=4; p++) {
+            const h = document.getElementById(`h-${p}`).value;
+            const bar = document.getElementById(`b-${p}`).value;
+            
+            const par = parseFloat(c.Par) || 72;
+            const vc = (bar === 'ama') ? parseFloat(c.VCAmarillas) : parseFloat(c.VCRojas);
+            const slope = (bar === 'ama') ? parseFloat(c.SlopeAmarillas) : parseFloat(c.SlopeRojas);
+
+            const rI = document.getElementById(`ri-${p}`);
+            const rC = document.getElementById(`rc-${p}`);
+
+            if(h && vc && slope) {
+                let hjRaw = (parseFloat(h) * (slope / 113)) + (vc - par);
+                let hjInf = Math.round(hjRaw);
+                rI.innerText = hjInf;
+                rC.innerText = Math.round(hjInf * 0.95);
+            } else {
+                rI.innerText = "--"; rC.innerText = "--";
+            }
+        }
+    }
+
+    function clearAll() {
+        for(let i=1; i<=4; i++) {
+            document.getElementById(`h-${i}`).value = '';
+            document.getElementById(`b-${i}`).value = 'ama';
+            updateBarColor(i);
+        }
+        calc();
+    }
+</script>
+</body>
+</html>
